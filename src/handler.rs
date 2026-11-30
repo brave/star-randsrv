@@ -87,6 +87,8 @@ pub enum Error {
     Base64(#[from] base64::DecodeError),
     #[error("PPOPRF error: {0}")]
     Oprf(#[from] ppoprf::PPRFError),
+    #[error("Serialization error: {0}")]
+    Serialization(#[from] bincode::Error),
 }
 
 /// thiserror doesn't generate a `From` impl without
@@ -107,7 +109,7 @@ impl axum::response::IntoResponse for Error {
         let code = match self {
             Error::InstanceNotFound(_) => StatusCode::NOT_FOUND,
             // This indicates internal failure.
-            Error::LockFailure => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::LockFailure | Error::Serialization(_) => StatusCode::INTERNAL_SERVER_ERROR,
             // Other cases are the client's fault.
             _ => StatusCode::BAD_REQUEST,
         };
@@ -189,7 +191,7 @@ pub async fn specific_instance_randomness(
 async fn info(state: OPRFState, instance_name: String) -> Result<Json<InfoResponse>> {
     debug!("recv: info request");
     let state = get_server_from_state(&state, &instance_name)?;
-    let public_key = state.server.get_public_key().serialize_to_bincode()?;
+    let public_key = bincode::serialize(&state.server.get_public_key())?;
     let public_key = BASE64.encode(public_key);
     let response = InfoResponse {
         current_epoch: state.epoch,

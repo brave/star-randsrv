@@ -8,7 +8,8 @@ use axum::http::StatusCode;
 use base64::prelude::{Engine as _, BASE64_STANDARD as BASE64};
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use ppoprf::ppoprf::Point;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use serde_json::{json, Value};
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -113,8 +114,8 @@ fn validate_info_response_and_return_public_key_b64(status: StatusCode, body: By
     assert!(json["publicKey"].is_string());
     let b64key = json["publicKey"].as_str().unwrap();
     let binkey = BASE64.decode(b64key).unwrap();
-    let _ = ppoprf::ppoprf::ServerPublicKey::load_from_bincode(&binkey)
-        .expect("Could not parse server public key");
+    let _: ppoprf::ppoprf::ServerPublicKey =
+        bincode::deserialize(&binkey).expect("Could not parse server public key");
     b64key.to_string()
 }
 
@@ -180,7 +181,7 @@ async fn randomness() {
     ]));
 
     // Create a single-point randomness request.
-    let point = RistrettoPoint::random(&mut OsRng);
+    let point = RistrettoPoint::random(&mut UnwrapErr(SysRng));
     let payload = json!({ "points": [
         BASE64.encode(point.compress().as_bytes())
     ]})
@@ -362,7 +363,7 @@ fn verify_randomness_body(body: &Bytes, expected_points: usize) {
 fn make_points(count: usize) -> Vec<String> {
     let mut points = Vec::with_capacity(count);
     for _ in 0..count {
-        let point = RistrettoPoint::random(&mut OsRng);
+        let point = RistrettoPoint::random(&mut UnwrapErr(SysRng));
         let b64point = BASE64.encode(point.compress().as_bytes());
         points.push(b64point);
     }
@@ -439,16 +440,15 @@ fn generate_static_keys() -> Vec<Vec<u8>> {
 }
 
 fn public_key(oprf_state: &OPRFServer, instance_name: &str) -> Vec<u8> {
-    oprf_state
+    let public_key = oprf_state
         .instances
         .get(instance_name)
         .unwrap()
         .read()
         .unwrap()
         .server
-        .get_public_key()
-        .serialize_to_bincode()
-        .unwrap()
+        .get_public_key();
+    bincode::serialize(&public_key).unwrap()
 }
 
 fn evaluate(oprf_state: &OPRFServer, instance_name: &str, point: &Point) -> Point {
@@ -502,7 +502,7 @@ async fn static_keys_round_trip() {
     first.start_background_tasks(&config);
     second.start_background_tasks(&config);
 
-    let point = Point::from(RistrettoPoint::random(&mut OsRng));
+    let point = Point::from(RistrettoPoint::random(&mut UnwrapErr(SysRng)));
     for name in &config.instance_names {
         wait_for_epoch_loop(&first, name, None).await;
         wait_for_epoch_loop(&second, name, None).await;
@@ -531,7 +531,7 @@ async fn random_keys_differ_between_servers() {
     first.start_background_tasks(&config);
     second.start_background_tasks(&config);
 
-    let point = Point::from(RistrettoPoint::random(&mut OsRng));
+    let point = Point::from(RistrettoPoint::random(&mut UnwrapErr(SysRng)));
     for (name, initial) in config.instance_names.iter().zip(initial_public_keys) {
         wait_for_epoch_loop(&first, name, None).await;
         wait_for_epoch_loop(&second, name, None).await;
